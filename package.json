@@ -1,0 +1,16 @@
+{
+  "name": "sboss-grievance",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "db:generate": "npm run generate --workspace=@sboss/db",
+    "db:migrate": "npm run migrate --workspace=@sboss/db",
+    "db:seed": "npm run seed --workspace=@sboss/db",
+    "api:dev": "npm run dev --workspace=@sboss/api",
+    "api:build": "npm run build --workspace=@sboss/api"
+  }
+}

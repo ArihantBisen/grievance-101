@@ -1,0 +1,184 @@
+// SBOSS Grievance System — Phase 1 schema (Build Spec Part D1)
+// RLS policies are added alongside JWT auth (Part E step 5) — not yet enforced here.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Identity {
+  id              String   @id @default(cuid())
+  externalId      String   @unique // Workline's stable person/employee ID — the true sync key
+  phoneNumber     String   @unique // mutable — updated on sync if changed upstream, not the upsert key
+  name            String
+  segment         Segment
+  role            Role     @default(FOS)
+  department      String?
+  vendor          String?
+  sourceSystem    String   @default("workline")
+  sourceUpdatedAt DateTime // Workline's own last-updated timestamp — drives incremental sync cursor
+  lastSyncedAt    DateTime // when WE last wrote this record, distinct from the above
+  tickets         Ticket[]
+}
+
+enum Segment {
+  ON_ROLL
+  OFF_ROLL
+  HR_PARTNER
+  SBI
+}
+
+enum Role {
+  FOS
+  TEAM_LEAD
+  TM
+  CM
+  OTHER
+}
+
+model Department {
+  id         String     @id @default(cuid())
+  name       String     @unique
+  categories Category[]
+  teams      Team[]
+  tickets    Ticket[]
+}
+
+model Category {
+  id                  String              @id @default(cuid())
+  departmentId        String
+  department          Department          @relation(fields: [departmentId], references: [id])
+  name                String
+  defaultTatHours     Int
+  escalationContactId String?
+  escalationContact   EscalationContact?  @relation(fields: [escalationContactId], references: [id])
+  requiresWebForm     Boolean             @default(false)
+  ticketType          TicketType          @default(GRIEVANCE) // ADR-007: TM/CM requests get their own lighter category set
+  subcategories       Subcategory[]
+  tickets             Ticket[]
+}
+
+model Subcategory {
+  id                String   @id @default(cuid())
+  categoryId        String
+  category          Category @relation(fields: [categoryId], references: [id])
+  name              String
+  segmentVisibility Segment[]
+  resolverTeamId    String
+  resolverTeam      Team     @relation(fields: [resolverTeamId], references: [id])
+  tatHoursOverride  Int?
+  tickets           Ticket[]
+}
+
+model Team {
+  id            String        @id @default(cuid())
+  name          String
+  departmentId  String
+  department    Department    @relation(fields: [departmentId], references: [id])
+  resolvers     Resolver[]
+  subcategories Subcategory[]
+  tickets       Ticket[]
+}
+
+model Resolver {
+  id              String   @id @default(cuid())
+  name            String
+  email           String   @unique
+  teamId          String
+  team            Team     @relation(fields: [teamId], references: [id])
+  presenceStatus  String   @default("offline")
+  assignedTickets Ticket[]
+}
+
+model EscalationContact {
+  id         String     @id @default(cuid())
+  email      String
+  level      Int        @default(1)
+  categories Category[]
+}
+
+model Ticket {
+  id             String       @id @default(cuid())
+  identityId     String
+  identity       Identity     @relation(fields: [identityId], references: [id])
+  departmentId   String?
+  department     Department?  @relation(fields: [departmentId], references: [id])
+  categoryId     String
+  category       Category     @relation(fields: [categoryId], references: [id])
+  subcategoryId  String
+  subcategory    Subcategory  @relation(fields: [subcategoryId], references: [id])
+  teamId         String
+  team           Team         @relation(fields: [teamId], references: [id])
+  resolverId     String?
+  resolver       Resolver?    @relation(fields: [resolverId], references: [id])
+  status         TicketStatus @default(NEW)
+  ticketType     TicketType   @default(GRIEVANCE)
+  referenceNote  String? // for REQUEST status-checks: external case/sanction/employee ref being asked about
+  priority       String       @default("standard")
+  channel        String // "whatsapp" | "web"
+  isConfidential Boolean      @default(false)
+  breached       Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  tatDueAt       DateTime
+  resolvedAt     DateTime?
+  messages       Message[]
+  attachments    Attachment[]
+  auditLogs      AuditLog[]
+
+  @@index([teamId, status])
+  @@index([identityId])
+}
+
+enum TicketType {
+  GRIEVANCE
+  REQUEST
+}
+
+enum TicketStatus {
+  NEW
+  ASSIGNED
+  IN_PROGRESS
+  AWAITING_CUSTOMER
+  NEEDS_RESOLVER_INPUT
+  ESCALATED
+  REASSIGNED
+  RESOLVED
+  CLOSED
+}
+
+model Message {
+  id          String       @id @default(cuid())
+  ticketId    String
+  ticket      Ticket       @relation(fields: [ticketId], references: [id])
+  senderType  String // "user" | "resolver" | "system"
+  body        String
+  channelType String // "freetext" | "template"
+  sentAt      DateTime     @default(now())
+  attachments Attachment[]
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  ticketId   String
+  ticket     Ticket   @relation(fields: [ticketId], references: [id])
+  messageId  String?
+  message    Message? @relation(fields: [messageId], references: [id])
+  fileUrl    String
+  uploadedBy String
+  uploadedAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id])
+  actor     String
+  action    String
+  fromValue String?
+  toValue   String?
+  timestamp DateTime @default(now())
+}
